@@ -7,10 +7,18 @@ import type { DailyQuestion, DailyQuiz, QuizSchedule } from "../../models/dailyQ
 import type { SpeciesSummary } from "../../models/species";
 import { routes } from "../../router";
 import { el } from "../../ui/dom";
+import { reducedMotion, scrollBehavior } from "../../ui/motion";
+import { driveScene } from "./drive";
 import { loadAnswers, saveAnswers } from "./progress";
-import { pointsBreakdown, POINTS_PER_QUESTION, score, timeUntil, type Answer } from "./scoring";
+import { formatKm, landmarkReached, nextLandmark, shareText, tierFor } from "./safari";
+import { POINTS_PER_QUESTION, score, timeUntil, type Answer } from "./scoring";
 
 const COUNTDOWN_TICK_MS = 1000;
+const BURST_PIECES = 14;
+const MAP_FLIGHT_SECONDS = 1.2;
+const CELEBRATION_MS = 600;
+const SHARE_FEEDBACK_MS = 2000;
+const SHARE_LABEL = "Share results";
 
 export function mountQuizView(outlet: HTMLElement): () => void {
   let disposed = false;
@@ -48,17 +56,16 @@ export function mountQuizView(outlet: HTMLElement): () => void {
       const speciesByKey = new Map(index.map((species) => [species.gbifKey, species]));
       const answers = loadAnswers(quiz.date);
 
-      const show = () => {
+      const show = (scrollToStage = false) => {
         cleanup();
         const question = quiz.questions[answers.length];
-        if (!question) {
-          cleanup = results(stage, quiz, answers, speciesByKey);
-          return;
-        }
-        cleanup = ask(stage, quiz, answers, question, speciesByKey, (answer) => {
-          answers.push(answer);
-          saveAnswers(quiz.date, answers);
-        }, show);
+        cleanup = question
+          ? ask(stage, quiz, answers, question, speciesByKey, (answer) => {
+              answers.push(answer);
+              saveAnswers(quiz.date, answers);
+            }, () => show(true))
+          : results(stage, quiz, answers, speciesByKey);
+        if (scrollToStage || (question && !fitsOnScreen(stage))) stage.scrollIntoView({ block: "start" });
       };
       show();
     })
@@ -88,8 +95,21 @@ function ask(
   const reveal = el("div", { className: "quiz__reveal", role: "status" });
   const where = el("div", { className: "quiz__where", hidden: true });
   let map: L.Map | undefined;
+  let gone = false;
 
-  const buttons = choices.map((choice) => el("button", { type: "button", className: "quiz__choice" }, choice.commonName));
+  const photo = el("img", { src: question.photo.url, alt: "A threatened mammal photographed in the wild" });
+  const figure = el("figure", { className: "quiz__photo" }, photo, el("figcaption", {}, `© ${question.photo.credit ?? "Unknown"}`));
+  const developed = () => figure.classList.add("quiz__photo--developed");
+  photo.addEventListener("load", developed, { once: true });
+  photo.addEventListener("error", developed, { once: true });
+  const frame = el("div", { className: "quiz__frame" }, figure);
+
+  const buttons = choices.map((choice, i) => {
+    const button = el("button", { type: "button", className: "quiz__choice" }, choice.commonName);
+    button.style.setProperty("--i", String(i));
+    return button;
+  });
+  const choiceList = el("div", { className: "quiz__choices" }, ...buttons);
   buttons.forEach((button, i) =>
     button.addEventListener("click", () => {
       const nameCorrect = choices[i] === answer;
@@ -97,7 +117,13 @@ function ask(
         other.disabled = true;
         other.classList.toggle("quiz__choice--answer", choices[j] === answer);
       });
-      if (!nameCorrect) button.classList.add("quiz__choice--wrong");
+      if (nameCorrect) {
+        burst(button);
+        buzz(15);
+      } else {
+        button.classList.add("quiz__choice--wrong");
+        buzz([30, 40, 30]);
+      }
       reveal.replaceChildren(
         el(
           "p",
@@ -108,46 +134,64 @@ function ask(
           ".",
         ),
       );
-      map = pinTheSighting(where, question, nameCorrect, answers.length === quiz.questions.length - 1, onAnswer, onNext);
+      window.setTimeout(
+        () => {
+          if (gone) return;
+          choiceList.hidden = true;
+          map = pinTheSighting(frame, where, question, nameCorrect, answers.length === quiz.questions.length - 1, onAnswer, onNext);
+        },
+        reducedMotion() ? 0 : CELEBRATION_MS,
+      );
     }),
   );
 
+  const drive = driveScene({
+    from: totalPoints(answers.slice(0, -1)),
+    to: totalPoints(answers),
+    max: quiz.questions.length * POINTS_PER_QUESTION,
+  });
   stage.replaceChildren(
     el(
       "article",
       { className: "quiz__question" },
-      el("p", { className: "quiz__progress" }, `Photo ${answers.length + 1} of ${quiz.questions.length} · ${totalPoints(answers).toLocaleString()} points so far`),
-      el(
-        "figure",
-        { className: "quiz__photo" },
-        el("img", { src: question.photo.url, alt: "A threatened mammal photographed in the wild" }),
-        el("figcaption", {}, `© ${question.photo.credit ?? "Unknown"}`),
-      ),
-      el("div", { className: "quiz__choices" }, ...buttons),
+      drive.element,
+      el("p", { className: "quiz__progress" }, `Photo ${answers.length + 1} of ${quiz.questions.length}`),
+      frame,
+      choiceList,
       reveal,
       where,
     ),
   );
+  drive.start();
 
-  return () => map?.remove();
+  return () => {
+    gone = true;
+    map?.remove();
+  };
 }
 
 function pinTheSighting(
-  container: HTMLElement,
+  frame: HTMLElement,
+  below: HTMLElement,
   question: DailyQuestion,
   nameCorrect: boolean,
   isLast: boolean,
   onAnswer: (answer: Answer) => void,
   onNext: () => void,
 ): L.Map {
-  const prompt = el("p", { className: "quiz__where-prompt" }, "Where was it photographed? Click the map to drop a pin.");
+  const tap = window.matchMedia("(pointer: coarse)").matches ? "Tap" : "Click";
+  const prompt = el("p", { className: "quiz__where-prompt" }, `Where was it photographed? ${tap} the map to drop a pin.`);
   const mapElement = el("div", { className: "quiz__map" });
-  const lockIn = el("button", { type: "button", className: "button", disabled: true }, "Lock in guess");
+  const lockIn = el("button", { type: "button", className: "button quiz__lock-in", disabled: true }, "Lock in guess");
   const outcome = el("div", { className: "quiz__outcome", role: "status" });
-  container.replaceChildren(prompt, mapElement, lockIn, outcome);
-  container.hidden = false;
+  const peek = photoPeek(frame);
+  frame.append(mapElement, peek.button);
+  frame.classList.add("quiz__frame--map");
+  below.replaceChildren(prompt, lockIn, outcome);
+  below.hidden = false;
 
   const map = L.map(mapElement, { worldCopyJump: true, minZoom: 1 }).setView([15, 20], 1);
+  map.attributionControl.setPrefix(false);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 18,
     className: "base-tiles",
@@ -170,26 +214,50 @@ function pinTheSighting(
     onAnswer(answer);
 
     map.off("click", placePin);
+    prompt.remove();
     lockIn.remove();
+    peek.minimize();
+    L.circleMarker(actual, { radius: 16, className: "quiz__ripple", interactive: false }).addTo(map);
     L.circleMarker(actual, { radius: 8, className: "quiz__actual" }).addTo(map);
-    L.polyline([guessed, actual], { className: "quiz__line" }).addTo(map);
-    map.fitBounds(L.latLngBounds([guessed, actual]), { padding: [40, 40], maxZoom: 6 });
+    L.polyline([guessed, actual], { className: "quiz__line" }).addTo(map).getElement()?.setAttribute("pathLength", "1");
+    const bounds = L.latLngBounds([guessed, actual]);
+    const framing = { padding: L.point(40, 40), maxZoom: 6 };
+    if (reducedMotion()) map.fitBounds(bounds, framing);
+    else map.flyToBounds(bounds, { ...framing, duration: MAP_FLIGHT_SECONDS });
 
-    const points = pointsBreakdown(answer);
+    const tier = tierFor(answer.points);
     outcome.replaceChildren(
-      el("p", { className: "quiz__distance" }, `${Math.round(answer.km).toLocaleString()} km away`),
       el(
         "p",
-        { className: "quiz__points" },
-        `Name +${points.name.toLocaleString()} · Location +${points.location.toLocaleString()} · `,
-        el("strong", {}, `+${answer.points.toLocaleString()} points`),
+        { className: "quiz__tier" },
+        emoji(tier.emoji, "quiz__tier-emoji"),
+        el("span", { className: "quiz__tier-label" }, `${tier.label}!`),
+        el("span", { className: "quiz__tier-km" }, `🚙 +${formatKm(answer.points)}`),
       ),
-      el("p", {}, `Photographed ${question.place ? `in ${question.place}` : "here"}${question.date ? ` on ${question.date}` : ""}.`),
-      el("button", { type: "button", className: "button", onclick: onNext }, isLast ? "See your score" : "Next mammal"),
+      el(
+        "p",
+        { className: "quiz__place" },
+        `Your pin was ${Math.round(answer.km).toLocaleString()} km off. It was photographed ${question.place ? `in ${question.place}` : "here"}${question.date ? ` on ${question.date}` : ""}.`,
+      ),
+      el("button", { type: "button", className: "button quiz__next-button", onclick: onNext }, isLast ? "See your score" : "Next mammal"),
     );
+    outcome.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
   });
 
   return map;
+}
+
+function photoPeek(frame: HTMLElement): { button: HTMLButtonElement; minimize: () => void } {
+  const button = el("button", { type: "button", className: "quiz__peek" });
+  const show = (peeking: boolean) => {
+    frame.classList.toggle("quiz__frame--peeking", peeking);
+    button.textContent = peeking ? "✕ Back to map" : "⤢";
+    button.ariaLabel = peeking ? null : "Show the photo full size";
+    button.ariaExpanded = String(peeking);
+  };
+  button.addEventListener("click", () => show(!frame.classList.contains("quiz__frame--peeking")));
+  show(false);
+  return { button, minimize: () => show(false) };
 }
 
 function results(stage: HTMLElement, quiz: DailyQuiz, answers: Answer[], speciesByKey: Map<number, SpeciesSummary>): () => void {
@@ -209,19 +277,51 @@ function results(stage: HTMLElement, quiz: DailyQuiz, answers: Answer[], species
   const tick = window.setInterval(update, COUNTDOWN_TICK_MS);
   update();
   const maxPoints = quiz.questions.length * POINTS_PER_QUESTION;
+  const total = totalPoints(answers);
+  const landmark = landmarkReached(total, maxPoints);
+  const nextStop = nextLandmark(total, maxPoints);
+  const drive = driveScene({ from: 0, to: total, max: maxPoints });
+  const share = el("button", { type: "button", className: "button quiz__share" }, SHARE_LABEL);
+  share.addEventListener("click", () => {
+    shareResults(shareText(quiz.number, answers, maxPoints))
+      .then((outcome) => {
+        if (outcome === "copied") flash(share, "Copied!");
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        flash(share, "Couldn't share");
+      });
+  });
 
   stage.replaceChildren(
     el(
       "div",
       { className: "quiz__results" },
-      el("p", { className: "quiz__score", role: "status" }, `${totalPoints(answers).toLocaleString()} / ${maxPoints.toLocaleString()} points`),
+      drive.element,
+      el("p", { className: "quiz__score", role: "status" }, `Traveled ${formatKm(total)}`),
+      el(
+        "p",
+        { className: "quiz__reached" },
+        landmark && el("span", {}, "Reached ", el("strong", {}, landmark.name), " ", emoji(landmark.emoji), ". "),
+        nextStop && el("span", {}, `${nextStop.name} `, emoji(nextStop.emoji), ` is ${formatKm(nextStop.share * maxPoints - total)} further on.`),
+      ),
+      el(
+        "p",
+        { className: "quiz__tiers" },
+        ...answers.map((answer, i) => {
+          const tier = emoji(tierFor(answer.points).emoji, "quiz__tiers-emoji");
+          tier.style.setProperty("--i", String(i));
+          return tier;
+        }),
+      ),
+      share,
       el(
         "table",
         { className: "quiz__breakdown" },
         el(
           "thead",
           {},
-          el("tr", {}, el("th", {}, "Mammal"), el("th", {}, "Name"), el("th", {}, "Distance"), el("th", {}, "Points")),
+          el("tr", {}, el("th", {}, "Mammal"), el("th", {}, "Result"), el("th", {}, "Traveled")),
         ),
         el(
           "tbody",
@@ -229,14 +329,15 @@ function results(stage: HTMLElement, quiz: DailyQuiz, answers: Answer[], species
           ...quiz.questions.map((question, i) => {
             const answer = answers[i];
             const species = speciesByKey.get(question.speciesKey);
-            return el(
+            const row = el(
               "tr",
               {},
               el("td", {}, species ? el("a", { href: routes.species(species.gbifKey) }, species.commonName) : "Unknown"),
-              el("td", { title: answer?.nameCorrect ? "Named correctly" : "Not named" }, answer?.nameCorrect ? "✓" : "✗"),
-              el("td", {}, answer ? `${Math.round(answer.km).toLocaleString()} km` : "—"),
-              el("td", {}, (answer?.points ?? 0).toLocaleString()),
+              el("td", { title: tierFor(answer?.points ?? 0).label }, tierFor(answer?.points ?? 0).emoji),
+              el("td", {}, formatKm(answer?.points ?? 0)),
             );
+            row.style.setProperty("--i", String(i));
+            return row;
           }),
         ),
       ),
@@ -249,6 +350,8 @@ function results(stage: HTMLElement, quiz: DailyQuiz, answers: Answer[], species
       ),
     ),
   );
+  stage.style.setProperty("--arrival", `${drive.arrivesAfterSeconds}s`);
+  drive.start();
 
   return () => window.clearInterval(tick);
 }
@@ -257,6 +360,50 @@ function countdownCard(label: string): { element: HTMLElement; value: HTMLElemen
   const value = el("span", { className: "countdown__value" });
   return { element: el("div", { className: "countdown__card" }, value, el("span", { className: "countdown__label" }, label)), value };
 }
+
+function fitsOnScreen(element: HTMLElement): boolean {
+  const { top, bottom } = element.getBoundingClientRect();
+  return top >= 0 && bottom <= window.innerHeight;
+}
+
+function emoji(symbol: string, className?: string): HTMLElement {
+  const glyph = el("span", { className }, symbol);
+  glyph.ariaHidden = "true";
+  return glyph;
+}
+
+async function shareResults(text: string): Promise<"shared" | "copied"> {
+  if (window.matchMedia("(pointer: coarse)").matches && "share" in navigator) {
+    await navigator.share({ text });
+    return "shared";
+  }
+  await navigator.clipboard.writeText(text);
+  return "copied";
+}
+
+function flash(button: HTMLButtonElement, message: string) {
+  button.textContent = message;
+  window.setTimeout(() => (button.textContent = SHARE_LABEL), SHARE_FEEDBACK_MS);
+}
+
+function burst(anchor: HTMLElement) {
+  if (reducedMotion()) return;
+  const pieces = el("span", { className: "quiz__burst" });
+  pieces.ariaHidden = "true";
+  for (let i = 0; i < BURST_PIECES; i += 1) {
+    const piece = el("i");
+    piece.style.setProperty("--angle", `${(360 / BURST_PIECES) * i + Math.random() * 20}deg`);
+    piece.style.setProperty("--distance", `${40 + Math.random() * 40}px`);
+    pieces.append(piece);
+  }
+  anchor.append(pieces);
+  pieces.addEventListener("animationend", () => pieces.remove(), { once: true });
+}
+
+function buzz(pattern: number | number[]) {
+  if ("vibrate" in navigator) navigator.vibrate(pattern);
+}
+
 
 function totalPoints(answers: Answer[]): number {
   return answers.reduce((total, answer) => total + answer.points, 0);

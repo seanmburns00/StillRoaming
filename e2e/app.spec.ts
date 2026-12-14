@@ -83,29 +83,58 @@ test("species pages chart sightings, point to supporters and can be shared", asy
   await expectNoSeriousA11yIssues(page);
 });
 
-test("the daily quiz scores names and map pins, and can only be played once a day", async ({ page }) => {
+test("the daily quiz scores names and map pins, and can only be played once a day @phone", async ({ page, context }, testInfo) => {
+  const onPhone = testInfo.project.name === "phone";
   await page.goto("./#/quiz");
   await expect(page.getByRole("heading", { name: "Who's that mammal? #7" })).toBeVisible();
   for (let question = 1; question <= dailyQuiz.questions.length; question += 1) {
     await expect(page.getByText(`Photo ${question} of ${dailyQuiz.questions.length}`)).toBeVisible();
-    await page.locator(".quiz__choice").first().click();
+    const firstChoice = page.locator(".quiz__choice").first();
+    if (onPhone) {
+      const box = (await firstChoice.boundingBox())!;
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    } else {
+      await firstChoice.click();
+    }
     await expect(page.locator(".quiz__verdict")).toHaveText(/^(Correct!|Not quite\.) It's a /);
 
     const lockIn = page.getByRole("button", { name: "Lock in guess" });
     await expect(lockIn).toBeDisabled();
+    if (onPhone) {
+      await expect(page.locator(".drive")).toBeInViewport();
+      await expect(lockIn).toBeInViewport();
+    }
+    if (question === 1) {
+      await page.getByRole("button", { name: "Show the photo full size" }).click();
+      await expect(page.locator(".quiz__frame")).toHaveClass(/quiz__frame--peeking/);
+      await page.getByRole("button", { name: "Back to map" }).click();
+      await expect(page.locator(".quiz__frame")).not.toHaveClass(/quiz__frame--peeking/);
+    }
     await page.locator(".quiz__map").click();
     await lockIn.click();
-    await expect(page.locator(".quiz__distance")).toHaveText(/^[\d,]+ km away$/);
-    await expect(page.locator(".quiz__points")).toHaveText(/^Name \+(500|0) · Location \+[\d,]+ · \+[\d,]+ points$/);
+    await expect(page.locator(".quiz__place")).toHaveText(/^Your pin was [\d,]+ km off\. It was photographed in /);
+    await expect(page.locator(".quiz__tier-label")).toHaveText(/^(Spot on|Great sighting|On the trail|Lost in the grass)!$/);
+    if (onPhone) await expect(page.locator(".quiz__next-button")).toBeInViewport();
     await page.getByRole("button", { name: question === dailyQuiz.questions.length ? "See your score" : "Next mammal" }).click();
   }
 
   const finalScore = page.locator(".quiz__score");
-  await expect(finalScore).toHaveText(/^[\d,]+ \/ 3,000 points$/);
+  await expect(finalScore).toHaveText(/^Traveled [\d.]+ km$/);
+  await expect(page.getByText(/\bpoints?\b/)).toHaveCount(0);
   const nextQuiz = page.getByRole("region", { name: "Time until the next quiz" });
   await expect(nextQuiz.getByRole("heading", { name: "Next quiz in" })).toBeVisible();
   await expect(nextQuiz.locator(".countdown__value")).toHaveText([/^\d{2}$/, /^\d{2}$/, /^\d{2}$/]);
   await expect(page.locator(".quiz__breakdown tbody tr")).toHaveCount(dailyQuiz.questions.length);
+  await expect(page.locator(".quiz__reached")).toHaveText(/Reached |further on\./);
+  await expect(page.locator(".quiz__tiers-emoji")).toHaveCount(dailyQuiz.questions.length);
+  if (!onPhone) {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.getByRole("button", { name: "Share results" }).click();
+    await expect(page.getByRole("button", { name: "Copied!" })).toBeVisible();
+    const shared = await page.evaluate(() => navigator.clipboard.readText());
+    expect(shared).toMatch(/^Still Roaming #7\r?\nTraveled [\d.]+ km\r?\n\r?\n[🎯🔭🐾🌾]{3}\r?\n🚩[🟫📍⬜]{8}🏁$/u);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await expectNoSeriousA11yIssues(page);
 
   const score = await finalScore.textContent();

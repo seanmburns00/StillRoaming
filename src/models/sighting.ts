@@ -19,4 +19,5 @@ export interface Sighting {
   observer?: string;
   photo?: Photo;
   gbifUrl: string;
+  inaturalistId?: number;
 }

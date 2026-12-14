@@ -31,9 +31,16 @@ export interface SightingCounts {
   byTaxon: Map<number, number>;
 }
 
+interface BackboneTaxon {
+  key: number;
+  speciesKey?: number;
+  canonicalName?: string;
+  family?: string;
+}
+
 interface SpeciesSearchPage {
   endOfRecords: boolean;
-  results: { key: number; speciesKey?: number; canonicalName?: string }[];
+  results: BackboneTaxon[];
 }
 
 function facetCounts(page: OccurrencePage, field: string): Map<number, number> {
@@ -68,10 +75,20 @@ export async function fetchSpeciesStatuses(): Promise<Map<number, IucnCategory>>
 }
 
 export async function fetchSubspecies(orderKey: number): Promise<GbifSubspecies[]> {
-  const subspecies: GbifSubspecies[] = [];
+  return (await searchBackbone("SUBSPECIES", orderKey)).flatMap(({ key, speciesKey, canonicalName }) =>
+    speciesKey !== undefined && canonicalName ? [{ key, speciesKey, canonicalName }] : [],
+  );
+}
+
+export async function fetchFamilies(orderKey: number): Promise<Map<number, string>> {
+  return new Map((await searchBackbone("SPECIES", orderKey)).flatMap(({ key, family }) => (family ? [[key, family] as const] : [])));
+}
+
+async function searchBackbone(rank: "SPECIES" | "SUBSPECIES", orderKey: number): Promise<BackboneTaxon[]> {
+  const taxa: BackboneTaxon[] = [];
   for (let offset = 0; ; offset += SPECIES_SEARCH_PAGE_SIZE) {
     const params = new URLSearchParams({
-      rank: "SUBSPECIES",
+      rank,
       status: "ACCEPTED",
       datasetKey: GBIF_BACKBONE_DATASET,
       highertaxonKey: String(orderKey),
@@ -79,10 +96,8 @@ export async function fetchSubspecies(orderKey: number): Promise<GbifSubspecies[
       offset: String(offset),
     });
     const page = await getJson<SpeciesSearchPage>(`${GBIF_API_URL}/species/search?${params}`);
-    for (const { key, speciesKey, canonicalName } of page.results) {
-      if (speciesKey !== undefined && canonicalName) subspecies.push({ key, speciesKey, canonicalName });
-    }
-    if (page.endOfRecords || page.results.length === 0) return subspecies;
+    taxa.push(...page.results);
+    if (page.endOfRecords || page.results.length === 0) return taxa;
   }
 }
 

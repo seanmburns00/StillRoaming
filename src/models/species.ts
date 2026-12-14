@@ -14,6 +14,7 @@ export interface SpeciesSummary {
   commonName: string;
   category: IucnCategory;
   order: MammalOrderName;
+  family?: string;
   sightings: number;
   imageUrl?: string;
   subspecies: SubspeciesSummary[];

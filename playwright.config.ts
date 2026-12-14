@@ -13,5 +13,6 @@ export default defineConfig({
   projects: [
     { name: "light", use: { ...devices["Desktop Chrome"], colorScheme: "light" } },
     { name: "dark", use: { ...devices["Desktop Chrome"], colorScheme: "dark" } },
+    { name: "phone", use: { ...devices["Pixel 7"] }, grep: /@phone/ },
   ],
 });

@@ -1,7 +1,7 @@
 export const NAME_POINTS = 500;
 export const LOCATION_POINTS = 500;
 export const POINTS_PER_QUESTION = NAME_POINTS + LOCATION_POINTS;
-const DISTANCE_SCALE_KM = 1000;
+const DISTANCE_SCALE_KM = 2000;
 const EARTH_RADIUS_KM = 6371;
 
 export interface LatLng {
@@ -21,13 +21,8 @@ export function score(nameCorrect: boolean, guess: LatLng, actual: LatLng): Answ
   return { nameCorrect, guess, km, points: (nameCorrect ? NAME_POINTS : 0) + locationPoints(km) };
 }
 
-export function pointsBreakdown(answer: Answer): { name: number; location: number } {
-  const name = answer.nameCorrect ? NAME_POINTS : 0;
-  return { name, location: answer.points - name };
-}
-
 export function locationPoints(km: number): number {
-  return Math.round(LOCATION_POINTS * Math.exp(-km / DISTANCE_SCALE_KM));
+  return Math.round(LOCATION_POINTS * Math.exp(-((km / DISTANCE_SCALE_KM) ** 2)));
 }
 
 export function distanceKm(a: LatLng, b: LatLng): number {

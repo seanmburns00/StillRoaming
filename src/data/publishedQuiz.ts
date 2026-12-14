@@ -25,6 +25,7 @@ export async function sealHistory(history: QuizHistory): Promise<PublishedHistor
   return { sealed: await seal(history) };
 }
 
-export function unsealHistory({ sealed }: PublishedHistory): Promise<QuizHistory> {
-  return unseal<QuizHistory>(sealed);
+export async function unsealHistory({ sealed }: PublishedHistory): Promise<QuizHistory> {
+  const { days } = await unseal<QuizHistory>(sealed);
+  return { days: days.map((day) => ({ ...day, triedSpeciesKeys: day.triedSpeciesKeys ?? [] })) };
 }

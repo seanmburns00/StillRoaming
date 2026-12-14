@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OccurrenceSearch, Predicate } from "../api/gbif";
 import { ALL_IUCN_CATEGORIES } from "../models/iucn";
-import { fetchGbifTaxon, fetchSightingCounts, fetchSpeciesStatuses, fetchSubspecies } from "./gbifSpecies";
+import { fetchFamilies, fetchGbifTaxon, fetchSightingCounts, fetchSpeciesStatuses, fetchSubspecies } from "./gbifSpecies";
 
 function facets(fields: Record<string, Record<string, number>>): Response {
   return new Response(
@@ -53,6 +53,33 @@ describe("fetchSpeciesStatuses", () => {
   it("uses the most severe status when records disagree", async () => {
     stubStatuses({ CR: { "100": 1 }, EN: { "100": 4 }, VU: { "100": 2 } });
     await expect(fetchSpeciesStatuses()).resolves.toEqual(new Map([[100, "CR"]]));
+  });
+});
+
+describe("fetchFamilies", () => {
+  it("pages through every accepted species in an order, keeping the family of each", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const offset = Number(new URL(url).searchParams.get("offset"));
+      return new Response(
+        JSON.stringify(
+          offset === 0
+            ? { endOfRecords: false, results: [{ key: 8303093, family: "Lepilemuridae" }] }
+            : { endOfRecords: true, results: [{ key: 2436436, family: "Lemuridae" }, { key: 9 }] },
+        ),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchFamilies(798)).resolves.toEqual(
+      new Map([
+        [8303093, "Lepilemuridae"],
+        [2436436, "Lemuridae"],
+      ]),
+    );
+    const params = new URL(fetchMock.mock.calls[0]![0]).searchParams;
+    expect(params.get("rank")).toBe("SPECIES");
+    expect(params.get("highertaxonKey")).toBe("798");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 

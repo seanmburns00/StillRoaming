@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { distanceKm, LOCATION_POINTS, locationPoints, NAME_POINTS, pointsBreakdown, score, timeUntil } from "./scoring";
+import { distanceKm, LOCATION_POINTS, locationPoints, NAME_POINTS, score, timeUntil } from "./scoring";
 
 describe("distanceKm", () => {
   it("is zero for the same place", () => {
@@ -20,9 +20,18 @@ describe("distanceKm", () => {
 describe("locationPoints", () => {
   it("gives full points for a perfect guess and falls off with distance", () => {
     expect(locationPoints(0)).toBe(LOCATION_POINTS);
-    expect(locationPoints(100)).toBe(452);
-    expect(locationPoints(1000)).toBe(184);
     expect(locationPoints(20_000)).toBe(0);
+  });
+
+  it("forgives a guess in the right region, so a country off still earns most of the points", () => {
+    expect(locationPoints(100)).toBe(499);
+    expect(locationPoints(500)).toBe(470);
+    expect(locationPoints(1000)).toBe(389);
+  });
+
+  it("gives little for the wrong continent", () => {
+    expect(locationPoints(3000)).toBe(53);
+    expect(locationPoints(5000)).toBe(1);
   });
 });
 
@@ -31,14 +40,6 @@ describe("score", () => {
     const here = { lat: 1, lng: 2 };
     expect(score(true, here, here)).toEqual({ nameCorrect: true, guess: here, km: 0, points: NAME_POINTS + LOCATION_POINTS });
     expect(score(false, here, here).points).toBe(LOCATION_POINTS);
-  });
-});
-
-describe("pointsBreakdown", () => {
-  it("splits a photo's points into the name and the location", () => {
-    const here = { lat: 0, lng: 0 };
-    expect(pointsBreakdown(score(true, here, { lat: 0, lng: 120 }))).toEqual({ name: NAME_POINTS, location: 0 });
-    expect(pointsBreakdown(score(false, here, here))).toEqual({ name: 0, location: LOCATION_POINTS });
   });
 });
 

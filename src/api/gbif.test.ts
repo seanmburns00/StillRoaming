@@ -5,7 +5,10 @@ import {
   densityTilesUrl,
   fetchSightings,
   fetchSightingsByYear,
+  MAX_SEARCH_RESULTS,
   PAGE_SIZE,
+  SAMPLE_SIZE,
+  sampleSightings,
   placeFilters,
   TREND_YEARS,
   sightingScope,
@@ -205,6 +208,43 @@ describe("fetchSightingsByYear", () => {
   });
 });
 
+describe("sampleSightings", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stubGbif(count: number) {
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const search = JSON.parse(String(init.body)) as OccurrenceSearch;
+      return new Response(JSON.stringify({ count, results: search.limit === 0 ? [] : [occurrence()], facets: [] }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return () => fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init.body)) as OccurrenceSearch);
+  }
+
+  it("takes a page of the species' photographed sightings from any date, starting at a random place", async () => {
+    const searches = stubGbif(10_000);
+    const sightings = await sampleSightings(tiger, () => 0.5);
+    expect(sightings.map((sighting) => sighting.id)).toEqual([42]);
+    const [, page] = searches();
+    expect(page).toMatchObject({ limit: SAMPLE_SIZE, offset: Math.floor(0.5 * (10_000 - SAMPLE_SIZE + 1)) });
+    expect(JSON.stringify(page!.predicate)).not.toContain("EVENT_DATE");
+    expect(JSON.stringify(page!.predicate)).toContain(String(tiger.gbifKey));
+  });
+
+  it("starts at the beginning when the species has fewer sightings than a page", async () => {
+    const searches = stubGbif(12);
+    await sampleSightings(tiger, () => 0.99);
+    expect(searches()[1]!.offset).toBe(0);
+  });
+
+  it("stays within the results GBIF will page through", async () => {
+    const searches = stubGbif(5_000_000);
+    await sampleSightings(tiger, () => 0.999_999);
+    expect(searches()[1]!.offset! + SAMPLE_SIZE).toBeLessThanOrEqual(MAX_SEARCH_RESULTS);
+  });
+});
+
 describe("toSighting", () => {
   it("maps a GBIF occurrence, taking the status from the species list", () => {
     expect(toSighting(occurrence(), speciesByKey)).toEqual({
@@ -225,6 +265,11 @@ describe("toSighting", () => {
       },
       gbifUrl: "https://www.gbif.org/occurrence/42",
     });
+  });
+
+  it("links iNaturalist sightings to their observation", () => {
+    const sighting = toSighting(occurrence({ occurrenceID: "https://www.inaturalist.org/observations/415044513" }), speciesByKey);
+    expect(sighting?.inaturalistId).toBe(415044513);
   });
 
   it("uses the start of a date range", () => {
