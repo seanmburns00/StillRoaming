@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DailyQuiz } from "../models/dailyQuiz";
 import { sealHistory, sealQuiz, unsealHistory, unsealQuiz } from "./publishedQuiz";
+import { seal } from "./sealing";
 
 const quiz: DailyQuiz = {
   date: "2026-11-20",
@@ -48,9 +49,14 @@ describe("sealQuiz", () => {
 
 describe("sealHistory", () => {
   it("round-trips the history and hides the sighting ids", async () => {
-    const history = { days: [{ date: "2026-11-20", occurrenceIds: [6869156558] }] };
+    const history = { days: [{ date: "2026-11-20", occurrenceIds: [6869156558], triedSpeciesKeys: [5219416] }] };
     const published = await sealHistory(history);
     expect(JSON.stringify(published)).not.toContain("6869156558");
     expect(await unsealHistory(published)).toEqual(history);
+  });
+
+  it("reads history published before species were tracked", async () => {
+    const published = { sealed: await seal({ days: [{ date: "2026-11-20", occurrenceIds: [6869156558] }] }) };
+    expect(await unsealHistory(published)).toEqual({ days: [{ date: "2026-11-20", occurrenceIds: [6869156558], triedSpeciesKeys: [] }] });
   });
 });

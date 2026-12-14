@@ -20,8 +20,14 @@ export interface DailyQuiz {
   questions: DailyQuestion[];
 }
 
+export interface QuizDay {
+  date: string;
+  occurrenceIds: number[];
+  triedSpeciesKeys: number[];
+}
+
 export interface QuizHistory {
-  days: { date: string; occurrenceIds: number[] }[];
+  days: QuizDay[];
 }
 
 export interface PublishedQuestion {

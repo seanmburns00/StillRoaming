@@ -3,9 +3,12 @@ import { ALL_IUCN_CATEGORIES, type IucnCategory } from "../models/iucn";
 import type { Sighting } from "../models/sighting";
 import type { SpeciesSummary } from "../models/species";
 import { getJson, secureUrl } from "./http";
+import { observationId } from "./inaturalist";
 
 export const GBIF_API_URL = "https://api.gbif.org/v1";
 export const PAGE_SIZE = 300;
+export const SAMPLE_SIZE = 200;
+export const MAX_SEARCH_RESULTS = 100_000;
 
 export interface TaxonFilter {
   speciesKey?: number;
@@ -76,6 +79,7 @@ export interface GbifOccurrence {
   stateProvince?: string;
   country?: string;
   recordedBy?: string;
+  occurrenceID?: string;
   media?: GbifMedia[];
 }
 
@@ -210,6 +214,15 @@ export async function fetchSightings(
   return { sightings, total: firstPage.count };
 }
 
+export async function sampleSightings(species: SpeciesSummary, random: () => number = Math.random): Promise<Sighting[]> {
+  const predicate: Predicate = { type: "and", predicates: [...SIGHTING_FILTERS, trackedSightings(speciesScope(species))] };
+  const { count } = await searchOccurrences({ predicate, limit: 0 });
+  const offset = Math.floor(random() * Math.max(1, Math.min(count, MAX_SEARCH_RESULTS) - SAMPLE_SIZE + 1));
+  const { results } = await searchOccurrences({ predicate, limit: SAMPLE_SIZE, offset });
+  const speciesByKey = new Map([[species.gbifKey, species]]);
+  return results.map((occurrence) => toSighting(occurrence, speciesByKey)).filter((sighting) => sighting !== null);
+}
+
 export function toSighting(occurrence: GbifOccurrence, speciesByKey: ReadonlyMap<number, SpeciesSummary>): Sighting | null {
   const { decimalLatitude: lat, decimalLongitude: lng, speciesKey } = occurrence;
   const species = speciesKey === undefined ? undefined : speciesByKey.get(speciesKey);
@@ -233,6 +246,7 @@ export function toSighting(occurrence: GbifOccurrence, speciesByKey: ReadonlyMap
       ? { url: toDisplaySize(photoUrl), credit: image?.rightsHolder ?? image?.creator, license: secureUrl(image?.license) }
       : undefined,
     gbifUrl: `https://www.gbif.org/occurrence/${occurrence.key}`,
+    inaturalistId: observationId(occurrence.occurrenceID),
   };
 }
 

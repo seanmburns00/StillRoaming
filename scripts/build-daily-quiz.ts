@@ -1,13 +1,13 @@
 import { readFile, writeFile } from "node:fs/promises";
 import "./politeFetch";
-import { fetchSightings, PAGE_SIZE } from "../src/api/gbif";
+import { sampleSightings } from "../src/api/gbif";
+import { fetchObservations } from "../src/api/inaturalist";
 import { SITE_URL } from "../src/config";
 import { quizDates, scheduleQuizzes } from "../src/data/dailyQuiz";
+import { liveSightings } from "../src/data/quizRound";
 import { sealHistory, sealQuiz, unsealHistory, unsealQuiz } from "../src/data/publishedQuiz";
 import type { PublishedHistory, QuizSchedule } from "../src/models/dailyQuiz";
-import { ALL_IUCN_CATEGORIES } from "../src/models/iucn";
-import type { SpeciesIndex } from "../src/models/species";
-import { defaultQuery } from "../src/views/map/query";
+import type { SpeciesIndex, SpeciesSummary } from "../src/models/species";
 
 const PUBLIC = new URL("../public/", import.meta.url);
 const QUIZ_FILE = "daily-quiz.json";
@@ -24,15 +24,18 @@ async function published<T>(file: string): Promise<T | undefined> {
 
 const [publishedSchedule, publishedHistory] = await Promise.all([published<QuizSchedule>(QUIZ_FILE), published<PublishedHistory>(HISTORY_FILE)]);
 const { species } = JSON.parse(await readFile(new URL("species-index.json", PUBLIC), "utf8")) as SpeciesIndex;
-const query = { ...defaultQuery(new Date()), categories: ALL_IUCN_CATEGORIES };
-const { sightings } = await fetchSightings(query, new Map(species.map((entry) => [entry.gbifKey, entry])), undefined, PAGE_SIZE);
 
-const { quizzes, history } = scheduleQuizzes({
+async function findSightings(entry: SpeciesSummary) {
+  const sightings = await sampleSightings(entry);
+  return liveSightings(sightings, await fetchObservations(sightings.flatMap((sighting) => sighting.inaturalistId ?? [])));
+}
+
+const { quizzes, history } = await scheduleQuizzes({
   dates: quizDates(new Date()),
   published: await Promise.all((publishedSchedule?.quizzes ?? []).map(unsealQuiz)),
   history: publishedHistory ? await unsealHistory(publishedHistory) : { days: [] },
-  sightings,
   index: species,
+  findSightings,
 });
 
 const schedule: QuizSchedule = { quizzes: await Promise.all(quizzes.map(sealQuiz)) };

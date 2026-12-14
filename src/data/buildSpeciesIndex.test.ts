@@ -32,6 +32,10 @@ function sources(overrides: Partial<IndexSources> = {}): IndexSources {
       [BENGAL, { taxonName: "Panthera tigris tigris", commonName: "Bengal tiger" }],
     ]),
     gbifTaxa: new Map([[LEMUR, { canonicalName: "Lepilemur jamesi", vernacularName: "James' Sportive Lemur" }]]),
+    families: new Map([
+      [TIGER, "Felidae"],
+      [LEMUR, "Lepilemuridae"],
+    ]),
     ...overrides,
   };
 }
@@ -45,6 +49,7 @@ describe("mergeSpecies", () => {
       commonName: "Tiger",
       category: "EN",
       order: "Carnivora",
+      family: "Felidae",
       sightings: 2785,
       imageUrl: "https://img/tiger",
       subspecies: [
@@ -112,8 +117,11 @@ describe("buildSpeciesIndex", () => {
         );
       }
       if (url.includes("/species/search")) {
-        const order = new URL(url).searchParams.get("highertaxonKey");
-        const results = order === "732" ? [{ key: BENGAL, speciesKey: TIGER, canonicalName: "Panthera tigris tigris" }] : [];
+        const params = new URL(url).searchParams;
+        const order = params.get("highertaxonKey");
+        const subspecies = order === "732" ? [{ key: BENGAL, speciesKey: TIGER, canonicalName: "Panthera tigris tigris" }] : [];
+        const species = order === "732" ? [{ key: TIGER, family: "Felidae" }] : order === "798" ? [{ key: LEMUR, family: "Lepilemuridae" }] : [];
+        const results = params.get("rank") === "SUBSPECIES" ? subspecies : species;
         return new Response(JSON.stringify({ endOfRecords: true, results }));
       }
       if (url.startsWith("https://api.gbif.org/v1/species/")) {
@@ -147,6 +155,7 @@ describe("buildSpeciesIndex", () => {
       { gbifKey: TIGER, category: "EN", sightings: 2785 },
     ]);
     expect(index.species.find((species) => species.gbifKey === TIGER)?.subspecies.map((entry) => entry.gbifKey)).toEqual([BENGAL]);
+    expect(index.species.map((species) => species.family)).toEqual(["Lepilemuridae", "Felidae"]);
   });
 
   it("leaves out domestic animals even when some of their records carry a threatened status", async () => {
